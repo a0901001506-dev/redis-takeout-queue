@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>芒果小車・手勢遙控</title>
+<style>
+  :root { --bg:#14161a; --panel:#1f232a; --text:#eef1f5; --muted:#9aa3ae; --accent:#f5a524; --ok:#3ccf7a; --bad:#ff5a5a; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family: system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; }
+  body { display:flex; flex-direction:column; max-width:640px; margin:0 auto; padding:env(safe-area-inset-top) 10px 10px; gap:10px; }
+  header { display:flex; align-items:center; gap:8px; padding-top:10px; }
+  h1 { font-size:18px; margin:0; flex:1; }
+  button { font:inherit; border:0; border-radius:10px; padding:10px 14px; background:var(--panel); color:var(--text); }
+  button.primary { background:var(--accent); color:#111; font-weight:700; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--bad); display:inline-block; margin-right:6px; }
+  .dot.on { background:var(--ok); }
+  #stage { position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:14px; overflow:hidden; }
+  #stage video, #stage canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .mirror { transform:scaleX(-1); }
+  #overlayMsg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center;
+    padding:20px; color:var(--muted); }
+  #gesture { font-size:28px; font-weight:800; text-align:center; min-height:40px; }
+  .wheels { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:center; font-size:14px; color:var(--muted); }
+  .bar { position:relative; height:18px; background:var(--panel); border-radius:9px; overflow:hidden; }
+  .bar::after { content:""; position:absolute; left:50%; top:0; bottom:0; width:2px; background:#555; }
+  .bar i { position:absolute; top:0; bottom:0; background:var(--accent); }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row label { flex:1; display:flex; align-items:center; gap:8px; color:var(--muted); font-size:14px; }
+  input[type=range] { flex:1; }
+  #stop { width:100%; padding:18px; font-size:22px; font-weight:800; background:var(--bad); color:#fff; border-radius:14px; }
+  #stop.paused { background:var(--ok); color:#111; }
+  details { color:var(--muted); font-size:13px; }
+  #log { white-space:pre-wrap; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12px; max-height:140px; overflow:auto; }
+  .help { font-size:14px; color:var(--muted); line-height:1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🥭 芒果小車・手勢遙控</h1>
+  <span id="bleState"><span class="dot"></span>未連線</span>
+</header>
+
+<div class="row">
+  <button id="connect" class="primary" style="flex:1">連接小車（藍牙）</button>
+  <button id="camBtn">開啟鏡頭</button>
+  <button id="flip" title="切換前後鏡頭">🔄</button>
+</div>
+
+<div id="stage">
+  <video id="video" playsinline muted class="mirror"></video>
+  <canvas id="canvas" class="mirror"></canvas>
+  <div id="overlayMsg">按「開啟鏡頭」開始<br>（沒連小車也能先練習手勢）</div>
+</div>
+
+<div id="gesture">—</div>
+
+<div class="wheels">
+  <span>左輪</span><div class="bar"><i id="barL"></i></div>
+  <span>右輪</span><div class="bar"><i id="barR"></i></div>
+</div>
+
+<div class="row">
+  <label>最高速度 <input id="speed" type="range" min="20" max="100" value="60"> <b id="speedVal">60%</b></label>
+</div>
+
+<button id="stop">■ 緊急停止</button>
+
+<details>
+  <summary>手勢說明</summary>
+  <div class="help">
+    ☝️ 只伸食指，<b>指哪裡車子就往哪裡</b>：指上前進、指下後退、指左右原地轉，斜著指就一邊走一邊轉。<br>
+    ✋ 張開手掌、✊ 握拳、手離開畫面 → <b>停車</b>。<br>
+    按「緊急停止」會鎖住，不管比什麼手勢都不會動，再按一次解除。
+  </div>
+</details>
+<details>
+  <summary>連線紀錄</summary>
+  <div id="log"></div>
+</details>
+
+<script type="module">
+import { classify, targetFromGesture, encodeCommand } from './gesture.js';
+
+const MP_VER = '1.3.0';
+const MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+// 常見藍牙序列模組的服務 UUID（先全部列出，連上後自動找可寫入的通道）
+const UART_SERVICES = [
+  0xffe0, 0xfff0, 0xffe5, 0xae00, 0xae30, 0x18f0, 0xfee7, 0xfff3,
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART
+  '49535343-fe7d-4ae5-8fa9-9fafd205e455', // Microchip/ISSC
+  '0000ffe0-0000-1000-8000-00805f9b34fb',
+];
+const SEND_INTERVAL_MS = 100; // 每 0.1 秒送一次（也當作心跳，小車收不到就自動停）
+
+const $ = (id) => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+const logEl = $('log');
+function log(msg) { logEl.textContent = `${new Date().toLocaleTimeString()} ${msg}\n` + logEl.textContent; }
+
+// ---------- 狀態 ----------
+let landmarker = null, stream = null, facing = 'user', running = false;
+let cur = { left: 0, right: 0 };     // 平滑後的實際速度 (-1~1)
+let target = { left: 0, right: 0 };
+let paused = false;
+let lastVideoTime = -1;
+
+// ---------- 藍牙 ----------
+let device = null, txChar = null, writing = false;
+
+function setBleState(on, text) {
+  $('bleState').innerHTML = `<span class="dot ${on ? 'on' : ''}"></span>${text}`;
+}
+
+async function connectBle() {
+  if (!navigator.bluetooth) {
+    alert('這個瀏覽器不支援藍牙。\nAndroid 請用 Chrome；iPhone 請安裝「Bluefy」瀏覽器再打開這個網址。');
+    return;
+  }
+  try {
+    device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: UART_SERVICES });
+    log(`選擇裝置：${device.name || '(無名稱)'}`);
+    device.addEventListener('gattserverdisconnected', () => {
+      txChar = null; setBleState(false, '已斷線'); log('藍牙已斷線');
+    });
+    setBleState(false, '連線中…');
+    const server = await device.gatt.connect();
+    const services = await server.getPrimaryServices();
+    for (const s of services) {
+      const chars = await s.getCharacteristics();
+      for (const c of chars) {
+        log(`服務 ${s.uuid} / 特徵 ${c.uuid} [${['write', 'writeWithoutResponse', 'notify'].filter(p => c.properties[p]).join(',')}]`);
+        if (!txChar && (c.properties.writeWithoutResponse || c.properties.write)) txChar = c;
+      }
+    }
+    if (!txChar) {
+      setBleState(false, '找不到傳輸通道');
+      log('找不到可寫入的特徵，請把「連線紀錄」截圖給開發者');
+      return;
+    }
+    log(`使用特徵 ${txChar.uuid}`);
+    setBleState(true, device.name || '已連線');
+  } catch (e) {
+    log(`連線失敗：${e.message}`);
+    setBleState(false, '未連線');
+  }
+}
+
+async function send(text) {
+  if (!txChar || writing) return;
+  writing = true;
+  try {
+    const data = new TextEncoder().encode(text);
+    if (txChar.properties.writeWithoutResponse && txChar.writeValueWithoutResponse) await txChar.writeValueWithoutResponse(data);
+    else await txChar.writeValue(data);
+  } catch (e) {
+    log(`傳送失敗：${e.message}`);
+  } finally {
+    writing = false;
+  }
+}
+
+// ---------- 鏡頭與手勢 ----------
+async function loadModel() {
+  $('overlayMsg').innerHTML = '載入手勢模型中…（第一次約需 5～20 秒）';
+  const { FilesetResolver, HandLandmarker } = await import(`${MP_BASE}/vision_bundle.mjs`);
+  const fileset = await FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: MODEL_URL, delegate },
+    runningMode: 'VIDEO', numHands: 1,
+    minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.5,
+  });
+  try { landmarker = await HandLandmarker.createFromOptions(fileset, opts('GPU')); log('模型載入（GPU）'); }
+  catch { landmarker = await HandLandmarker.createFromOptions(fileset, opts('CPU')); log('模型載入（CPU）'); }
+}
+
+async function startCamera() {
+  try {
+    if (!landmarker) await loadModel();
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false,
+    });
+    video.srcObject = stream;
+    await video.play();
+    const mirror = facing === 'user';
+    video.classList.toggle('mirror', mirror);
+    canvas.classList.toggle('mirror', mirror);
+    $('overlayMsg').style.display = 'none';
+    $('camBtn').textContent = '鏡頭已開';
+    if (!running) { running = true; requestAnimationFrame(loop); }
+  } catch (e) {
+    $('overlayMsg').innerHTML = `無法開啟鏡頭：${e.message}<br>請允許瀏覽器使用相機`;
+    log(`鏡頭錯誤：${e.message}`);
+  }
+}
+
+const GESTURE_TEXT = { palm: '✋ 停止', fist: '✊ 停止', other: '🤔 看不懂，停車', none: '🙈 沒看到手，停車' };
+
+function arrowFor(angle) {
+  const dirs = ['⬆️ 前進', '↗️ 右前', '➡️ 右轉', '↘️ 右後', '⬇️ 後退', '↙️ 左後', '⬅️ 左轉', '↖️ 左前'];
+  const i = Math.round(((angle + 360) % 360) / 45) % 8;
+  return dirs[i];
+}
+
+function drawHand(lm, kind) {
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!lm) return;
+  const W = canvas.width, H = canvas.height;
+  const bones = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+                 [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.7)';
+  for (const [a, b] of bones) { ctx.beginPath(); ctx.moveTo(lm[a].x*W, lm[a].y*H); ctx.lineTo(lm[b].x*W, lm[b].y*H); ctx.stroke(); }
+  for (const p of lm) { ctx.fillStyle = '#f5a524'; ctx.beginPath(); ctx.arc(p.x*W, p.y*H, 4, 0, 7); ctx.fill(); }
+  if (kind === 'point') {
+    const a = lm[5], b = lm[8];
+    ctx.strokeStyle = '#3ccf7a'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(a.x*W, a.y*H);
+    ctx.lineTo(b.x*W + (b.x-a.x)*W*1.5, b.y*H + (b.y-a.y)*H*1.5); ctx.stroke();
+  }
+}
+
+function loop() {
+  if (landmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const res = landmarker.detectForVideo(video, performance.now());
+    const lm = res.landmarks && res.landmarks[0];
+    const g = lm ? classify(lm, video.videoWidth, video.videoHeight, facing === 'user') : null;
+    drawHand(lm, g && g.kind);
+
+    const t = targetFromGesture(g);
+    if (paused) {
+      $('gesture').textContent = '⏸ 已鎖定停止';
+      target = { left: 0, right: 0 }; cur = { left: 0, right: 0 };
+    } else if (t.stop) {
+      $('gesture').textContent = GESTURE_TEXT[g ? g.kind : 'none'];
+      target = { left: 0, right: 0 }; cur = { left: 0, right: 0 }; // 停車不做平滑，立刻停
+    } else {
+      $('gesture').textContent = `${arrowFor(g.angle)}（${Math.round(g.angle)}°）`;
+      target = t;
+      cur.left += (target.left - cur.left) * 0.35;
+      cur.right += (target.right - cur.right) * 0.35;
+    }
+    drawBars();
+  }
+  requestAnimationFrame(loop);
+}
+
+function setBar(el, v) {
+  const pct = Math.abs(v) * 50;
+  el.style.left = v >= 0 ? '50%' : `${50 - pct}%`;
+  el.style.width = `${pct}%`;
+}
+function drawBars() { setBar($('barL'), cur.left); setBar($('barR'), cur.right); }
+
+function currentCommand() {
+  const max = Number($('speed').value);
+  return encodeCommand(cur.left * max, cur.right * max);
+}
+
+setInterval(() => { send(paused ? encodeCommand(0, 0) : currentCommand()); }, SEND_INTERVAL_MS);
+
+// ---------- 按鈕 ----------
+$('connect').onclick = connectBle;
+$('camBtn').onclick = startCamera;
+$('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; if (stream) startCamera(); };
+$('speed').oninput = () => { $('speedVal').textContent = `${$('speed').value}%`; };
+$('stop').onclick = () => {
+  paused = !paused;
+  cur = { left: 0, right: 0 };
+  send(encodeCommand(0, 0));
+  $('stop').textContent = paused ? '▶ 解除停止' : '■ 緊急停止';
+  $('stop').classList.toggle('paused', paused);
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { cur = { left: 0, right: 0 }; send(encodeCommand(0, 0)); }
+});
+if (!navigator.bluetooth) log('提示：此瀏覽器不支援 Web Bluetooth（iPhone 請用 Bluefy）');
+</script>
+</body>
+</html>
