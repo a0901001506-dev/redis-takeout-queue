@@ -8,7 +8,7 @@ import time
 
 # ======== 可調整的設定 ========
 # 腳位來自韌體的 board.py：M1A=12, M1B=13, M2A=11, M2B=10, BLE TX=GP0, RX=GP1
-LEFT_PINS = (12, 13)    # 左輪 (A, B)
+LEFT_PINS = (13, 12)    # 左輪 (A, B)：實測 12/13 會反轉，所以對調
 RIGHT_PINS = (11, 10)   # 右輪 (A, B)
 SWAP_SIDES = False      # 左右輪裝反了（指左卻往右轉）→ 改成 True
 INVERT_LEFT = False     # 左輪轉的方向相反 → 改成 True
