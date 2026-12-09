@@ -3,8 +3,8 @@
 from machine import Pin, PWM
 import time
 
-LEFT_PINS = (13, 12)  # 實測對調後才是前進
-RIGHT_PINS = (11, 10)
+LEFT_PINS = (10, 11)   # 實測：M2（GP10/11）是左輪
+RIGHT_PINS = (12, 13)  # 實測：M1（GP12/13）是右輪
 DUTY = int(0.5 * 65535)  # 50% 出力
 
 
@@ -27,9 +27,9 @@ def stop():
 
 
 try:
-    print('1. 左輪前進（GP13）')
+    print('1. 左輪前進（GP10）')
     L[0].duty_u16(DUTY); time.sleep(1); stop(); time.sleep(0.5)
-    print('2. 右輪前進（GP11）')
+    print('2. 右輪前進（GP12）')
     R[0].duty_u16(DUTY); time.sleep(1); stop(); time.sleep(0.5)
     print('3. 兩輪一起前進')
     L[0].duty_u16(DUTY); R[0].duty_u16(DUTY); time.sleep(1)
