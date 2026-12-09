@@ -9,8 +9,7 @@ const FINGERS = {
   pinky: { mcp: 17, pip: 18, tip: 20 },
 };
 
-const DEAD_ZONE = Math.sin((12 * Math.PI) / 180); // 約 12 度內視為正方向
-const TURN_GAIN = 0.6; // 轉向力道，避免原地打轉太快
+const DEAD_ZONE = Math.sin((8 * Math.PI) / 180); // 約 8 度內視為正方向
 
 function dist(a, b, w, h) {
   return Math.hypot((a.x - b.x) * w, (a.y - b.y) * h);
@@ -53,14 +52,15 @@ export function classify(lm, w = 1, h = 1, mirror = true) {
  * 依食指角度算左右輪目標速度（-1 ~ 1）。
  * 指上前進、指下後退、指左右原地轉，斜向則一邊走一邊轉。
  * 倒車時像汽車一樣：指左斜後 = 車尾往左後方退。
+ * turnGain：轉向靈敏度，1 = 指斜 45° 時內側輪停住（急轉），越小轉得越緩。
  */
-export function wheelsFromAngle(angleDeg) {
+export function wheelsFromAngle(angleDeg, turnGain = 1) {
   const a = (angleDeg * Math.PI) / 180;
   let fwd = Math.cos(a);
   let turn = Math.sin(a);
   if (Math.abs(fwd) < DEAD_ZONE) fwd = 0;
   if (Math.abs(turn) < DEAD_ZONE) turn = 0;
-  turn *= TURN_GAIN;
+  turn *= turnGain;
   if (fwd < 0) turn = -turn;
 
   let left = fwd + turn;
@@ -72,9 +72,9 @@ export function wheelsFromAngle(angleDeg) {
 }
 
 /** 手勢 → 目標速度。停止類手勢回傳 0。 */
-export function targetFromGesture(g) {
+export function targetFromGesture(g, turnGain = 1) {
   if (!g || g.kind !== 'point') return { left: 0, right: 0, stop: true };
-  return { ...wheelsFromAngle(g.angle), stop: false };
+  return { ...wheelsFromAngle(g.angle, turnGain), stop: false };
 }
 
 /** 傳給小車的指令："M,左,右\n"，數值 -100 ~ 100 的整數 */

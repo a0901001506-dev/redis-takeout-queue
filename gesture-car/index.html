@@ -64,6 +64,9 @@
 <div class="row">
   <label>最高速度 <input id="speed" type="range" min="20" max="100" value="60"> <b id="speedVal">60%</b></label>
 </div>
+<div class="row">
+  <label>轉向靈敏 <input id="turn" type="range" min="30" max="150" value="100"> <b id="turnVal">100%</b></label>
+</div>
 
 <button id="stop">■ 緊急停止</button>
 
@@ -95,7 +98,7 @@ const UART_SERVICES = [
   '49535343-fe7d-4ae5-8fa9-9fafd205e455', // Microchip/ISSC
   '0000ffe0-0000-1000-8000-00805f9b34fb',
 ];
-const SEND_INTERVAL_MS = 100; // 每 0.1 秒送一次（也當作心跳，小車收不到就自動停）
+const SEND_INTERVAL_MS = 60; // 每 0.06 秒送一次（也當作心跳，小車收不到就自動停）
 
 const $ = (id) => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
@@ -236,7 +239,7 @@ function loop() {
     const g = lm ? classify(lm, video.videoWidth, video.videoHeight, facing === 'user') : null;
     drawHand(lm, g && g.kind);
 
-    const t = targetFromGesture(g);
+    const t = targetFromGesture(g, Number($('turn').value) / 100);
     if (paused) {
       $('gesture').textContent = '⏸ 已鎖定停止';
       target = { left: 0, right: 0 }; cur = { left: 0, right: 0 };
@@ -246,8 +249,8 @@ function loop() {
     } else {
       $('gesture').textContent = `${arrowFor(g.angle)}（${Math.round(g.angle)}°）`;
       target = t;
-      cur.left += (target.left - cur.left) * 0.35;
-      cur.right += (target.right - cur.right) * 0.35;
+      cur.left += (target.left - cur.left) * 0.5;
+      cur.right += (target.right - cur.right) * 0.5;
     }
     drawBars();
   }
@@ -273,6 +276,7 @@ $('connect').onclick = connectBle;
 $('camBtn').onclick = startCamera;
 $('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; if (stream) startCamera(); };
 $('speed').oninput = () => { $('speedVal').textContent = `${$('speed').value}%`; };
+$('turn').oninput = () => { $('turnVal').textContent = `${$('turn').value}%`; };
 $('stop').onclick = () => {
   paused = !paused;
   cur = { left: 0, right: 0 };

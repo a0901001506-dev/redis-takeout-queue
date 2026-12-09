@@ -13,7 +13,8 @@ RIGHT_PINS = (12, 13)   # 右輪 (A, B)：實測 M1（GP12/13）是右輪
 SWAP_SIDES = False      # 左右輪裝反了（指左卻往右轉）→ 改成 True
 INVERT_LEFT = False     # 左輪轉的方向相反 → 改成 True
 INVERT_RIGHT = False    # 右輪轉的方向相反 → 改成 True
-MIN_DUTY = 30           # 馬達最小出力（%），太小輪子會轉不動
+MIN_DUTY = 20           # 馬達最小出力（%），低於這個值輪子會轉不動
+DECAY = 'slow'          # 'slow'：速度跟指令成正比、減速有力（建議）；'fast'：舊的滑行模式
 PWM_FREQ = 1000
 TIMEOUT_MS = 600        # 多久沒收到指令就停車
 BAUDS = [9600, 115200, 57600, 38400, 19200]  # 藍牙模組的鮑率，會自動試出正確的
@@ -35,17 +36,23 @@ class Wheel:
     def set(self, speed):  # speed: -100 ~ 100
         speed = max(-100, min(100, speed))
         if speed == 0:
-            self.a.duty_u16(0)
-            self.b.duty_u16(0)
+            # 停止：slow 模式用煞車（兩腳都高），停得比較快；fast 模式讓輪子滑行
+            v = 65535 if DECAY == 'slow' else 0
+            self.a.duty_u16(v)
+            self.b.duty_u16(v)
             return
-        pct = MIN_DUTY + (100 - MIN_DUTY) * abs(speed) / 100
+        # 出力跟指令成正比；只有太小時才補到 MIN_DUTY，避免轉不動
+        pct = max(MIN_DUTY, abs(speed))
         duty = int(pct / 100 * 65535)
-        if speed > 0:
-            self.a.duty_u16(duty)
-            self.b.duty_u16(0)
+        on, pwm = (self.a, self.b) if speed > 0 else (self.b, self.a)
+        if DECAY == 'slow':
+            # 一腳固定高、另一腳 PWM：關閉的時間是「煞車」而不是「滑行」，
+            # 速度幾乎跟出力成正比，內側輪減速才會明顯，轉彎更靈敏
+            on.duty_u16(65535)
+            pwm.duty_u16(65535 - duty)
         else:
-            self.a.duty_u16(0)
-            self.b.duty_u16(duty)
+            on.duty_u16(duty)
+            pwm.duty_u16(0)
 
 
 lp, rp = (RIGHT_PINS, LEFT_PINS) if SWAP_SIDES else (LEFT_PINS, RIGHT_PINS)
@@ -132,4 +139,8 @@ try:
     run()
 finally:
     stop()  # 按 Thonny 的停止鍵或出錯時，一定先停車
+    time.sleep_ms(300)
+    for w in (left, right):  # 停穩後放開，不要一直煞車
+        w.a.duty_u16(0)
+        w.b.duty_u16(0)
     print('程式結束，已停車')
