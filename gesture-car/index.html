@@ -7,9 +7,11 @@
 <style>
   :root { --bg:#14161a; --panel:#1f232a; --text:#eef1f5; --muted:#9aa3ae; --accent:#f5a524; --ok:#3ccf7a; --bad:#ff5a5a; }
   * { box-sizing: border-box; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+  html, body { margin:0; min-height:100%; background:var(--bg); color:var(--text);
     font-family: system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; }
   body { display:flex; flex-direction:column; max-width:640px; margin:0 auto; padding:env(safe-area-inset-top) 10px 10px; gap:10px; }
+  body > *, .layout > *, .controls > * { flex-shrink:0; } /* 畫面太矮時不要把鏡頭壓扁 */
+  .layout, .controls { display:flex; flex-direction:column; gap:10px; }
   header { display:flex; align-items:center; gap:8px; padding-top:10px; }
   h1 { font-size:18px; margin:0; flex:1; }
   button { font:inherit; border:0; border-radius:10px; padding:10px 14px; background:var(--panel); color:var(--text); }
@@ -34,6 +36,14 @@
   details { color:var(--muted); font-size:13px; }
   #log { white-space:pre-wrap; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12px; max-height:140px; overflow:auto; }
   .help { font-size:14px; color:var(--muted); line-height:1.6; }
+
+  /* 電腦（寬螢幕）：鏡頭在左邊放大，控制項在右邊 */
+  @media (min-width: 900px) {
+    body { max-width:1500px; padding:0 20px 16px; }
+    .layout { display:grid; grid-template-columns:minmax(0, 1fr) 360px; gap:20px; align-items:start; }
+    #stage { width:min(100%, calc((100vh - 140px) * 4 / 3)); margin:0 auto; }
+    #gesture { font-size:30px; }
+  }
 </style>
 </head>
 <body>
@@ -48,12 +58,14 @@
   <button id="flip" title="切換前後鏡頭">🔄</button>
 </div>
 
+<main class="layout">
 <div id="stage">
   <video id="video" playsinline muted class="mirror"></video>
   <canvas id="canvas" class="mirror"></canvas>
   <div id="overlayMsg">按「開啟鏡頭」開始<br>（沒連小車也能先練習手勢）</div>
 </div>
 
+<aside class="controls">
 <div id="gesture">—</div>
 
 <div class="wheels">
@@ -82,6 +94,8 @@
   <summary>連線紀錄</summary>
   <div id="log"></div>
 </details>
+</aside>
+</main>
 
 <script type="module">
 import { classify, targetFromGesture, encodeCommand } from './gesture.js';
